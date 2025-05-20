@@ -157,7 +157,6 @@ with top_col1:
     ax1.yaxis.label.set_color('white')
     ax1.xaxis.label.set_color('white')
 
-    # Remplacement des labels en français
     ax1.set_xticklabels(saisons_fr, rotation=45, ha='right', color='white')
     
     fig1.tight_layout()
@@ -239,7 +238,7 @@ with mid_col2:
 
     colors = ['#4EA8DE', '#1E88E5', '#1565C0']
 
-    fig3, ax3 = plt.subplots(figsize=(6, 6))  # Ajustement de la hauteur ici
+    fig3, ax3 = plt.subplots(figsize=(6, 6))
     fig3.patch.set_facecolor('#1a2247')
     ax3.set_facecolor('#27355c')
 
@@ -295,9 +294,7 @@ with bottom_col2:
     ax5.set_xlabel("Mois", color='white')
     ax5.tick_params(colors='white')
 
-    # Définir les positions des ticks (1 à 12)
     ax5.set_xticks(range(1, 13))
-    # Remplacer labels par noms de mois en français
     ax5.set_xticklabels(mois_fr, rotation=45, ha='right', color='white')
     
     fig5.tight_layout()
