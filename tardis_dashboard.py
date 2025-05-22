@@ -5,13 +5,19 @@
 ## tardis_dashboard.py
 ##
 
+# Tiers
 import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+
+# Local
+from tardis_model import get_trained_pipeline
+import datetime
+
 
 custom_colors = {
     "background": "#0f1436",
@@ -56,46 +62,53 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-@st.cache_data
-def load_data():
-    df = pd.read_csv("cleaned_dataset.csv")
-    df = df.rename(columns=lambda x: x.strip())
-    df = df.dropna(subset=["Average delay of all trains at departure"])
-    return df
-
-df = load_data()
+df = pd.read_csv("cleaned_dataset.csv")
+df = df.rename(columns=lambda x: x.strip())
+df = df.dropna(subset=["Average delay of all trains at departure"])
 
 def get_season(date):
     month = date.month
-    if month in [12, 1, 2]: return 0
-    if month in [3, 4, 5]: return 1
-    if month in [6, 7, 8]: return 2
+    if month in [12, 1, 2]:
+        return 0
+    if month in [3, 4, 5]:
+        return 1
+    if month in [6, 7, 8]:
+        return 2
     return 3
 
-def build_input():
-    row = {col: 0 for col in feature_names}
-    row["Average journey time"] = detected_avg_time
-    row["Number of scheduled trains"] = scheduled_trains
-    if f"Departure station_{selected_station}" in row:
-        row[f"Departure station_{selected_station}"] = 1
-    if f"season_{selected_season}" in row:
-        row[f"season_{selected_season}"] = 1
-    return pd.DataFrame([row])
+def filter_by_stations(df, selected_station, arrival_station):
+    filtered_df = df[
+        (df["Departure station"] == selected_station) & 
+        (df["Arrival station"] == arrival_station)
+    ].reset_index(drop=True)
+    return filtered_df
 
-@st.cache_resource
-def train_model(df):
-    X = df[["Departure station", "Average journey time", "Number of scheduled trains", "season"]]
-    X = pd.get_dummies(X)
-    y = df["Average delay of all trains at departure"]
-    X_train, _, y_train, _ = train_test_split(X, y, test_size=0.2, random_state=42)
-    model = RandomForestRegressor()
-    model.fit(X_train, y_train)
-    return model, X.columns.tolist()
+def get_mean(data_frame):
+    late = int(data_frame["Number of trains delayed at departure"].sum())
+    total = int(data_frame["Number of scheduled trains"].sum())
+    percent_late = (late / total) * 100 if total else 0
+    return percent_late
 
-model, feature_names = train_model(df)
+target = "Average delay of late trains at departure"
+target2 = "Average delay of late trains at arrival"
 
-st.sidebar.header("🔍 Paramètres")
-selected_date = st.sidebar.date_input("📅 Choisir une date")
+st.sidebar.header("Paramètres")
+years = sorted(df["Date"].apply(lambda x: pd.to_datetime(x).year).unique())
+months = list(range(1, 13))
+mois_options = [f"{mois_fr[m-1]} {y}" for y in years for m in months]
+
+default_year = years[-1]
+default_month = 1
+
+selected_mois = st.sidebar.selectbox(
+    "📅 Choisir un mois",
+    mois_options,
+    index=mois_options.index(f"{mois_fr[default_month-1]} {default_year}")
+)
+
+selected_month = mois_fr.index(selected_mois.split()[0]) + 1
+selected_year = int(selected_mois.split()[1])
+selected_date = datetime.date(selected_year, selected_month, 1)
 selected_season = get_season(selected_date)
 st.sidebar.markdown(f"🌦️ Saison détectée : **{saisons_fr[selected_season].capitalize()}**")
 
@@ -104,17 +117,45 @@ arrival_stations = df[df["Departure station"] == selected_station]["Arrival stat
 selected_arrival = st.sidebar.selectbox("🏁 Station d'arrivée", arrival_stations)
 
 filtered = df[(df["Departure station"] == selected_station) & (df["Arrival station"] == selected_arrival)]
-detected_avg_time = int(filtered["Average journey time"].mean()) if not filtered.empty else 120
-st.sidebar.markdown(f"🕓 Durée moyenne : **{detected_avg_time}** min")
-scheduled_trains = st.sidebar.slider("🚆 Trains programmés", 1, 1000, 200)
+if not filtered.empty and not np.isnan(filtered["Average journey time"].mean()):
+    avg_minutes = int(filtered["Average journey time"].mean())
+else:
+    avg_minutes = 120
+detected_avg_time = f"{avg_minutes // 60:02d}h{avg_minutes % 60:02d}"
+st.sidebar.markdown(f"🕓 Durée moyenne : **{detected_avg_time}**")
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("## 🔮 Prédiction personnalisée")
+st.sidebar.markdown("## Prédiction")
 
-user_input = build_input()
 if st.sidebar.button("Prédire le retard"):
-    prediction = model.predict(user_input)[0]
-    st.sidebar.success(f"🕒 Retard estimé : **{round(prediction, 2)} min**")
+    if not filtered.empty:
+        new_df = filter_by_stations(df, selected_station, selected_arrival)
+        pipeline, X_test, _ = get_trained_pipeline(new_df, target)
+        prediction = pipeline.predict(X_test)
+        predicted_delay = np.expm1(prediction)
+        predicted_departure_delay_value = float(predicted_delay[0]) if hasattr(predicted_delay, "__getitem__") else float(predicted_delay)
+        pipeline2, X_test, _ = get_trained_pipeline(new_df, target2)
+        prediction2 = pipeline2.predict(X_test)
+        predicted_delay2 = np.expm1(prediction2)
+        predicted_arrival_delay_value = float(predicted_delay2[0]) if hasattr(predicted_delay2, "__getitem__") else float(predicted_delay2)
+        def format_delay(minutes):
+            total_seconds = int(minutes * 60)
+            hours = total_seconds // 3600
+            mins = (total_seconds % 3600) // 60
+            secs = total_seconds % 60
+            if hours > 0:
+                return f"{hours}h{mins:02d}"
+            else:
+                return f"{mins:02d}:{secs:02d} min"
+        percent_late = get_mean(new_df)
+        st.sidebar.info(f"🕒 📊 Probabilité que le train ait du retard : **{round(percent_late, 2)}%**")
+        st.sidebar.success(f"🕒 Retard estimé au départ: **{format_delay(predicted_departure_delay_value)}**")
+        st.sidebar.success(f"🕒 Retard estimé à l'arrivée: **{format_delay(predicted_arrival_delay_value)}**")
+        st.sidebar.success(f"🕒 Retard total estimé: **{format_delay(predicted_arrival_delay_value + predicted_departure_delay_value)}**")
+
+    else:
+        st.sidebar.warning("Aucune donnée pour cette combinaison départ/arrivée.")
+
 
 df["Year"] = pd.to_datetime(df["Date"]).dt.year
 years = sorted(df["Year"].unique())
@@ -129,7 +170,7 @@ percent_late = (late / total) * 100 if total else 0
 avg_delay = df_filtered["Average delay of all trains at departure"].mean()
 
 if (selected_year == 'Global'):
-    st.markdown("## 🚄 Statistiques Générales")
+    st.markdown("## 🚄 Statistiques Générales (2018 - 2024)")
 else:
     st.markdown(f"## 🚄 Statistiques en {selected_year}")
 
@@ -143,6 +184,7 @@ figsize = (6, 4)
 top_col1, top_col2 = st.columns(2)
 
 with top_col1:
+    st.markdown("### ⏱️ Retard moyen par saison")
     fig1, ax1 = plt.subplots(figsize=figsize)
     fig1.patch.set_facecolor('#1a2247')
     ax1.set_facecolor('#27355c')
@@ -163,6 +205,7 @@ with top_col1:
     st.pyplot(fig1)
 
 with top_col2:
+    st.markdown("### ⏳ Retard moyen par mois")
     fig2, ax2 = plt.subplots(figsize=figsize)
     fig2.patch.set_facecolor('#1a2247')
     ax2.set_facecolor('#27355c')
@@ -177,7 +220,6 @@ with top_col2:
     ax2.yaxis.label.set_color('white')
     ax2.xaxis.label.set_color('white')
     
-    # Remplacer labels x par noms de mois
     ax2.set_xticks(range(len(mois_fr)))
     ax2.set_xticklabels(mois_fr, rotation=45, ha='right', color='white')
     
