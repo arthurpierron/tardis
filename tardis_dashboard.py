@@ -93,11 +93,17 @@ target = "Average delay of late trains at departure"
 target2 = "Average delay of late trains at arrival"
 
 st.sidebar.header("Paramètres")
-years = sorted(df["Date"].apply(lambda x: pd.to_datetime(x).year).unique())
-months = list(range(1, 13))
-mois_options = [f"{mois_fr[m-1]} {y}" for y in years for m in months]
 
-default_year = years[-1]
+# Récupère les années du dataset et ajoute les années futures jusqu'à l'année prochaine
+years = sorted(df["Date"].apply(lambda x: pd.to_datetime(x).year).unique())
+current_year = datetime.datetime.now().year
+future_years = list(range(years[-1] + 1, current_year + 10))
+all_years = years + future_years
+
+months = list(range(1, 13))
+mois_options = [f"{mois_fr[m-1]} {y}" for y in all_years for m in months]
+
+default_year = current_year
 default_month = 1
 
 selected_mois = st.sidebar.selectbox(
@@ -130,36 +136,40 @@ st.sidebar.markdown("## Prédiction")
 if st.sidebar.button("Prédire le retard"):
     if not filtered.empty:
         new_df = filter_by_stations(df, selected_station, selected_arrival, selected_month)
-        pipeline, X_test, _ = get_trained_pipeline(new_df, target)
-        pipeline, X_test, _ = get_trained_pipeline(new_df, target)
-        if pipeline is None:
-            st.warning("Modèle non entraîné : trop peu de données pour le mois sélectionné.")
+        new_df = new_df.replace([np.inf, -np.inf], np.nan).dropna()
+        if new_df.empty:
+            st.sidebar.warning("Aucune donnée exploitable pour cette combinaison.")
         else:
-            prediction = pipeline.predict(X_test)
-            predicted_delay = np.expm1(prediction)
-            predicted_departure_delay_value = float(predicted_delay[0]) if hasattr(predicted_delay, "__getitem__") else float(predicted_delay)
-            pipeline2, X_test, _ = get_trained_pipeline(new_df, target2)
             pipeline, X_test, _ = get_trained_pipeline(new_df, target)
-            if pipeline2 is None:
+            pipeline, X_test, _ = get_trained_pipeline(new_df, target)
+            if pipeline is None:
                 st.warning("Modèle non entraîné : trop peu de données pour le mois sélectionné.")
             else:
-                prediction2 = pipeline2.predict(X_test)
-                predicted_delay2 = np.expm1(prediction2)
-                predicted_arrival_delay_value = float(predicted_delay2[0]) if hasattr(predicted_delay2, "__getitem__") else float(predicted_delay2)
-                def format_delay(minutes):
-                    total_seconds = int(minutes * 60)
-                    hours = total_seconds // 3600
-                    mins = (total_seconds % 3600) // 60
-                    secs = total_seconds % 60
-                    if hours > 0:
-                        return f"{hours}h{mins:02d}"
-                    else:
-                        return f"{mins:02d}:{secs:02d} min"
-                percent_late = get_mean(new_df)
-                st.sidebar.info(f"🕒 📊 Probabilité que le train ait du retard : **{round(percent_late, 2)}%**")
-                st.sidebar.success(f"🕒 Retard estimé au départ: **{format_delay(predicted_departure_delay_value)}**")
-                st.sidebar.success(f"🕒 Retard estimé à l'arrivée: **{format_delay(predicted_arrival_delay_value)}**")
-                st.sidebar.success(f"🕒 Retard total estimé: **{format_delay(predicted_arrival_delay_value + predicted_departure_delay_value)}**")
+                prediction = pipeline.predict(X_test)
+                predicted_delay = np.expm1(prediction)
+                predicted_departure_delay_value = float(predicted_delay[0]) if hasattr(predicted_delay, "__getitem__") else float(predicted_delay)
+                pipeline2, X_test, _ = get_trained_pipeline(new_df, target2)
+                pipeline, X_test, _ = get_trained_pipeline(new_df, target)
+                if pipeline2 is None:
+                    st.warning("Modèle non entraîné : trop peu de données pour le mois sélectionné.")
+                else:
+                    prediction2 = pipeline2.predict(X_test)
+                    predicted_delay2 = np.expm1(prediction2)
+                    predicted_arrival_delay_value = float(predicted_delay2[0]) if hasattr(predicted_delay2, "__getitem__") else float(predicted_delay2)
+                    def format_delay(minutes):
+                        total_seconds = int(minutes * 60)
+                        hours = total_seconds // 3600
+                        mins = (total_seconds % 3600) // 60
+                        secs = total_seconds % 60
+                        if hours > 0:
+                            return f"{hours}h{mins:02d}"
+                        else:
+                            return f"{mins:02d}:{secs:02d} min"
+                    percent_late = get_mean(new_df)
+                    st.sidebar.info(f"🕒 📊 Probabilité que le train ait du retard : **{round(percent_late, 2)}%**")
+                    st.sidebar.success(f"🕒 Retard estimé au départ: **{format_delay(predicted_departure_delay_value)}**")
+                    st.sidebar.success(f"🕒 Retard estimé à l'arrivée: **{format_delay(predicted_arrival_delay_value)}**")
+                    st.sidebar.success(f"🕒 Retard total estimé: **{format_delay(predicted_arrival_delay_value + predicted_departure_delay_value)}**")
     else:
         st.sidebar.warning("Aucune donnée pour cette combinaison départ/arrivée.")
 
