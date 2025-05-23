@@ -11,11 +11,10 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.pipeline import Pipeline
 
 # Local
-from tardis_model import get_trained_pipeline
+with __import__('importnb').Notebook():
+    from tardis_model import get_trained_pipeline
 import datetime
 
 
@@ -76,10 +75,11 @@ def get_season(date):
         return 2
     return 3
 
-def filter_by_stations(df, selected_station, arrival_station):
+def filter_by_stations(df, selected_station, arrival_station, selected_month):
     filtered_df = df[
         (df["Departure station"] == selected_station) & 
-        (df["Arrival station"] == arrival_station)
+        (df["Arrival station"] == arrival_station) &
+        (pd.to_datetime(df["Date"]).dt.month == selected_month)
     ].reset_index(drop=True)
     return filtered_df
 
@@ -116,7 +116,7 @@ selected_station = st.sidebar.selectbox("🚉 Station de départ", df["Departure
 arrival_stations = df[df["Departure station"] == selected_station]["Arrival station"].unique()
 selected_arrival = st.sidebar.selectbox("🏁 Station d'arrivée", arrival_stations)
 
-filtered = df[(df["Departure station"] == selected_station) & (df["Arrival station"] == selected_arrival)]
+filtered = df[(df["Departure station"] == selected_station) & (df["Arrival station"] == selected_arrival) & (pd.to_datetime(df["Date"]).dt.month == selected_month)]
 if not filtered.empty and not np.isnan(filtered["Average journey time"].mean()):
     avg_minutes = int(filtered["Average journey time"].mean())
 else:
@@ -129,30 +129,37 @@ st.sidebar.markdown("## Prédiction")
 
 if st.sidebar.button("Prédire le retard"):
     if not filtered.empty:
-        new_df = filter_by_stations(df, selected_station, selected_arrival)
+        new_df = filter_by_stations(df, selected_station, selected_arrival, selected_month)
         pipeline, X_test, _ = get_trained_pipeline(new_df, target)
-        prediction = pipeline.predict(X_test)
-        predicted_delay = np.expm1(prediction)
-        predicted_departure_delay_value = float(predicted_delay[0]) if hasattr(predicted_delay, "__getitem__") else float(predicted_delay)
-        pipeline2, X_test, _ = get_trained_pipeline(new_df, target2)
-        prediction2 = pipeline2.predict(X_test)
-        predicted_delay2 = np.expm1(prediction2)
-        predicted_arrival_delay_value = float(predicted_delay2[0]) if hasattr(predicted_delay2, "__getitem__") else float(predicted_delay2)
-        def format_delay(minutes):
-            total_seconds = int(minutes * 60)
-            hours = total_seconds // 3600
-            mins = (total_seconds % 3600) // 60
-            secs = total_seconds % 60
-            if hours > 0:
-                return f"{hours}h{mins:02d}"
+        pipeline, X_test, _ = get_trained_pipeline(new_df, target)
+        if pipeline is None:
+            st.warning("Modèle non entraîné : trop peu de données pour le mois sélectionné.")
+        else:
+            prediction = pipeline.predict(X_test)
+            predicted_delay = np.expm1(prediction)
+            predicted_departure_delay_value = float(predicted_delay[0]) if hasattr(predicted_delay, "__getitem__") else float(predicted_delay)
+            pipeline2, X_test, _ = get_trained_pipeline(new_df, target2)
+            pipeline, X_test, _ = get_trained_pipeline(new_df, target)
+            if pipeline2 is None:
+                st.warning("Modèle non entraîné : trop peu de données pour le mois sélectionné.")
             else:
-                return f"{mins:02d}:{secs:02d} min"
-        percent_late = get_mean(new_df)
-        st.sidebar.info(f"🕒 📊 Probabilité que le train ait du retard : **{round(percent_late, 2)}%**")
-        st.sidebar.success(f"🕒 Retard estimé au départ: **{format_delay(predicted_departure_delay_value)}**")
-        st.sidebar.success(f"🕒 Retard estimé à l'arrivée: **{format_delay(predicted_arrival_delay_value)}**")
-        st.sidebar.success(f"🕒 Retard total estimé: **{format_delay(predicted_arrival_delay_value + predicted_departure_delay_value)}**")
-
+                prediction2 = pipeline2.predict(X_test)
+                predicted_delay2 = np.expm1(prediction2)
+                predicted_arrival_delay_value = float(predicted_delay2[0]) if hasattr(predicted_delay2, "__getitem__") else float(predicted_delay2)
+                def format_delay(minutes):
+                    total_seconds = int(minutes * 60)
+                    hours = total_seconds // 3600
+                    mins = (total_seconds % 3600) // 60
+                    secs = total_seconds % 60
+                    if hours > 0:
+                        return f"{hours}h{mins:02d}"
+                    else:
+                        return f"{mins:02d}:{secs:02d} min"
+                percent_late = get_mean(new_df)
+                st.sidebar.info(f"🕒 📊 Probabilité que le train ait du retard : **{round(percent_late, 2)}%**")
+                st.sidebar.success(f"🕒 Retard estimé au départ: **{format_delay(predicted_departure_delay_value)}**")
+                st.sidebar.success(f"🕒 Retard estimé à l'arrivée: **{format_delay(predicted_arrival_delay_value)}**")
+                st.sidebar.success(f"🕒 Retard total estimé: **{format_delay(predicted_arrival_delay_value + predicted_departure_delay_value)}**")
     else:
         st.sidebar.warning("Aucune donnée pour cette combinaison départ/arrivée.")
 
